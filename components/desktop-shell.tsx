@@ -2,8 +2,7 @@
 import {glassMaterialFill} from "@/lib/glass-material";
 import { syncGlobalChatAppearance } from "@/lib/chat-appearance";
 import { DeviceBatteryIndicator } from "@/components/device-battery";
-import { NetflixApp } from "./netflix/netflix-app";
-import { NetflixPauseBubble } from "./netflix/netflix-pause-bubble";
+import { YoutubeBackground, useYoutubeBackground } from "@/components/ytb/ytb-background";
 import { installKeepAlive } from "@/lib/keep-alive";
 import {SocialNotificationRuntime} from "@/components/social/app-notifications";
 import {preparePhoneOpening,discardPhoneOpening} from '@/lib/phone-opening';
@@ -13,8 +12,9 @@ import {setReversePageIntent} from "@/lib/reverse-phone-state";
 import {REVERSE_NAV} from "@/lib/reverse-phone-runtime";
 import {useAppBack} from "@/lib/back-navigation";
 import { PhoneLockScreen } from "./phone-lock-screen";
+import { lazyPreload, preloadLazyApps } from "@/lib/lazy-preload";
 import { loadPhoneLock, resolvePhoneLockWallpaper } from "@/lib/phone-lock";
-import { NovelApp } from "./novel/novel-app";
+const NovelApp = lazyPreload(() => import("./novel/novel-app").then(m => ({ default: m.NovelApp })));
 import { privateDesktopNotice, mergeDesktopNotice, type DesktopMessageNotice } from "@/lib/desktop-message-notice";
 import { isRingtoneSource } from "@/lib/ringtone-source";
 import { chatContactDisplayName } from "@/lib/communication-display-name";
@@ -22,7 +22,7 @@ import { resolveChatCharacterAvatar } from "@/lib/chat-profile-storage";
 import { SOCIAL_APPS, type SocialNotice } from "@/lib/social-notifications";
 
 import { RelationshipSuggestionPrompt } from "./character/relationship-suggestion-prompt";
-import { Component, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ErrorInfo, type ReactNode } from "react";
+import { Component, Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ErrorInfo, type ReactNode } from "react";
 
 import { updateStatusBarTone } from "@/lib/bg-tone";
 import { MOBILE_SHELL_MQ } from "@/lib/mobile-shell";
@@ -30,50 +30,53 @@ import { startDiaryEntryTimerService, stopDiaryEntryTimerService } from "@/lib/d
 import { startFollowUpService, stopFollowUpService } from "@/lib/follow-up-service";
 import { startMomentsService, stopMomentsService } from "@/lib/moments-engine";
 import { bgTimerCleanup } from "@/lib/bg-timer";
-import { PhoneThemeApp } from "@/components/phone-theme-app";
-import { PhoneCharacterApp } from "@/components/phone-character-app";
-import { PhotosApp } from "@/components/photos/photos-app";
+const PhoneThemeApp = lazyPreload(() => import("@/components/phone-theme-app").then(m => ({ default: m.PhoneThemeApp })));
+const PhoneCharacterApp = lazyPreload(() => import("@/components/phone-character-app").then(m => ({ default: m.PhoneCharacterApp })));
+const PhotosApp = lazyPreload(() => import("@/components/photos/photos-app").then(m => ({ default: m.PhotosApp })));
 import { WEV_OPEN_CHAT_LIVE } from "@/lib/weverse-live-collaboration";
-import { WeverseApp } from "@/components/weverse/weverse-app";
+const WeverseApp = lazyPreload(() => import("@/components/weverse/weverse-app").then(m => ({ default: m.WeverseApp })));
 import {LiveBackgroundWindows} from "./live-background-windows";
-import { YoutubeBackground, useYoutubeBackground } from "@/components/ytb/ytb-background";
-import { YtbApp } from "@/components/ytb/ytb-app";
-import { LysnApp } from "@/components/lysn/lysn-app";
-import { SmsApp } from "@/components/sms/sms-app";
-import { PhoneApp } from "@/components/phone/phone-app";
-import { TwitterApp } from "@/components/twitter/twitter-app";
-import { TheqooApp } from "@/components/theqoo/theqoo-app";
-import { QuestionBoxApp } from "@/components/question-box/question-box-app";
+const LysnApp = lazyPreload(() => import("@/components/lysn/lysn-app").then(m => ({ default: m.LysnApp })));
+const SmsApp = lazyPreload(() => import("@/components/sms/sms-app").then(m => ({ default: m.SmsApp })));
+const PhoneApp = lazyPreload(() => import("@/components/phone/phone-app").then(m => ({ default: m.PhoneApp })));
+const TwitterApp = lazyPreload(() => import("@/components/twitter/twitter-app").then(m => ({ default: m.TwitterApp })));
+const TheqooApp = lazyPreload(() => import("@/components/theqoo/theqoo-app").then(m => ({ default: m.TheqooApp })));
+const QuestionBoxApp = lazyPreload(() => import("@/components/question-box/question-box-app").then(m => ({ default: m.QuestionBoxApp })));
+const YtbApp = lazyPreload(() => import("@/components/ytb/ytb-app").then(m => ({ default: m.YtbApp })));
 import { maybeGenerateLysnBackgroundMessage } from "@/lib/lysn-background";
 import { maybeGenerateSmsBackgroundMessage } from "@/lib/sms-background";
-import { PhoneSettingsApp } from "@/components/phone-settings-app";
-import { PhoneChatApp } from "@/components/chat/phone-chat-app";
+const PhoneSettingsApp = lazyPreload(() => import("@/components/phone-settings-app").then(m => ({ default: m.PhoneSettingsApp })));
+const PhoneChatApp = lazyPreload(() => import("@/components/chat/phone-chat-app").then(m => ({ default: m.PhoneChatApp })));
 import { PhonePlaceholderApp } from "@/components/phone-placeholder-app";
 import MusicApp from "@/components/music/music-app";
 import MusicPlayer from "@/components/music/music-player";
 import MusicIsland from "@/components/music/music-island";
+import MusicOrb from "@/components/music/music-orb";
+import MusicDesktopLyrics from "@/components/music/music-desktop-lyrics";
+import { MusicSystemBridge } from "@/components/music/music-system-bridge";
 import MiniAppWindow from "@/components/music/mini-app-window";
-import { PhoneCalendarApp } from "@/components/calendar-app";
-import { WorldlineApp } from "@/components/worldline-app";
-import { PhoneQaApp } from "@/components/phone-qa-app";
+const PhoneCalendarApp = lazyPreload(() => import("@/components/calendar-app").then(m => ({ default: m.PhoneCalendarApp })));
+const WorldlineApp = lazyPreload(() => import("@/components/worldline-app").then(m => ({ default: m.WorldlineApp })));
+const PhoneQaApp = lazyPreload(() => import("@/components/phone-qa-app").then(m => ({ default: m.PhoneQaApp })));
 import { ChatPluginPageBoundary } from "@/components/chat/chat-plugin-page-boundary";
-import { ResourceHubApp } from "@/components/resource-hub/resource-hub-app";
+const ResourceHubApp = lazyPreload(() => import("@/components/resource-hub/resource-hub-app").then(m => ({ default: m.ResourceHubApp })));
 import "@/lib/qa-error-log";
-import { DiaryApp } from "@/components/diary/diary-app";
-import { XiaohongshuApp } from "@/components/xiaohongshu/xiaohongshu-app";
-import { StoryApp } from "@/components/story/story-app";
-import ReadingApp from "@/components/reading/reading-app";
-import MapApp from "@/components/map/map-app";
-import { DwellingApp } from "@/components/dwelling/dwelling-app";
+const DiaryApp = lazyPreload(() => import("@/components/diary/diary-app").then(m => ({ default: m.DiaryApp })));
+const XiaohongshuApp = lazyPreload(() => import("@/components/xiaohongshu/xiaohongshu-app").then(m => ({ default: m.XiaohongshuApp })));
+const StoryApp = lazyPreload(() => import("@/components/story/story-app").then(m => ({ default: m.StoryApp })));
+const ReadingApp = lazyPreload(() => import("@/components/reading/reading-app"));
+const MapApp = lazyPreload(() => import("@/components/map/map-app"));
+const DwellingApp = lazyPreload(() => import("@/components/dwelling/dwelling-app").then(m => ({ default: m.DwellingApp })));
 import { MascotFloat } from "@/components/mascot/mascot-float";
 import { MascotPreviewHost } from "@/components/mascot/mascot-preview-host";
 import { useMusicControlsOptional } from "@/lib/music-context";
-import { PhoneResourcesApp, type ResourceSubPage } from "@/components/phone-resources-app";
-import { CheckPhoneApp } from "@/components/checkphone/checkphone-app";
-import { ShoppingApp } from "@/components/shopping/shopping-app";
-import { GameHubApp } from "@/components/game/game-hub-app";
-import InterviewMagazineApp from "@/components/interview/interview-magazine-app";
-import { AppMarketApp } from "@/components/app-market/app-market-app";
+import type { ResourceSubPage } from "@/components/phone-resources-app";
+const PhoneResourcesApp = lazyPreload(() => import("@/components/phone-resources-app").then(m => ({ default: m.PhoneResourcesApp })));
+const CheckPhoneApp = lazyPreload(() => import("@/components/checkphone/checkphone-app").then(m => ({ default: m.CheckPhoneApp })));
+const ShoppingApp = lazyPreload(() => import("@/components/shopping/shopping-app").then(m => ({ default: m.ShoppingApp })));
+const GameHubApp = lazyPreload(() => import("@/components/game/game-hub-app").then(m => ({ default: m.GameHubApp })));
+const InterviewMagazineApp = lazyPreload(() => import("@/components/interview/interview-magazine-app"));
+const AppMarketApp = lazyPreload(() => import("@/components/app-market/app-market-app").then(m => ({ default: m.AppMarketApp })));
 import { CustomAppRunner } from "@/components/app-market/custom-app-runner";
 import { CustomAppForegroundBoundary } from "@/components/app-market/custom-app-failure";
 import { hydrateKvDb, kvGet, kvSet, kvRemove, kvKeysWithPrefix } from "@/lib/kv-db";
@@ -184,12 +187,20 @@ import { PHONE_EVENT, appendPhoneCall, getCharacterPhoneNumber, getUnseenMissedC
 import { installChatSoundListener, playChatSoundOnce, setMiniChatSoundSessionId, startChatSoundLoop } from "@/lib/chat-sound";
 import { setMascotContext } from "@/lib/mascot-context";
 import { DESKTOP_WIDGETS_CHANGED_EVENT } from "@/lib/mascot-events";
-import { BrowserApp } from "@/components/browser/browser-app";
+const BrowserApp = lazyPreload(() => import("@/components/browser/browser-app").then(m => ({ default: m.BrowserApp })));
+const NetflixApp = lazyPreload(() => import("./netflix/netflix-app").then(m => ({ default: m.NetflixApp })));
+import { NetflixPauseBubble } from "./netflix/netflix-pause-bubble";
 import {captureRecentPreview,DesktopRecents,DesktopHomeBar,type RecentApp,type RecentPreview} from "./desktop-recents";
 import { sendBrowserNotification } from "@/lib/browser-notification";
+import { clearChatNotifications, postChatNotification } from "@/lib/chat-system-notification";
+import { FloatSystem } from "@/lib/float-system";
+import { isAndroidApp } from "@/lib/android-runtime";
 import type { ChatSharePayload } from "@/lib/chat-share";
 import { completePendingMcpOAuthCallback } from "@/lib/tool-executor";
 import { LayoutGrid, LoaderCircle, RefreshCw } from "lucide-react";
+
+// Chunks are warmed after startup; if one is still loading, keep the screen as it is.
+const AppChunkFallback = () => <div className="phone-app-loading" aria-label="正在打开应用" />;
 
 const EMOJI_FONTS = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla"';
 
@@ -202,6 +213,9 @@ const DOCK_PAGE_KEY = "dock" as const;
 type DragPageKey = DesktopPageKey | typeof DOCK_PAGE_KEY;
 const SWIPE_THRESHOLD_RATIO = 0.2;
 const SWIPE_MIN_THRESHOLD = 60;
+// A short, fast flick turns the page even when it stays under the distance threshold.
+const SWIPE_FLICK_MIN_DISTANCE = 18;
+const SWIPE_FLICK_VELOCITY = 0.35; // px/ms
 
 function parseColorAlpha(value: string): { hex: string; alpha: number } {
   const rgbaMatch = value.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?\s*\)/);
@@ -1002,13 +1016,13 @@ function useMobileCaretKeyboardLift() {
       }
       const keyboardTop = viewport.offsetTop + viewport.height;
       const keyboardInset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      const targetRect = getKeyboardTargetRect(element);
-      const gap = 36;
-
       if (keyboardInset < 80) {
         applyLift(0);
         return;
       }
+      // Measuring the caret forces layout, so only do it when something is actually covered.
+      const targetRect = getKeyboardTargetRect(element);
+      const gap = 36;
 
       const shell = element.closest(".phone-shell-wrap");
       if (!shell) {
@@ -1023,9 +1037,15 @@ function useMobileCaretKeyboardLift() {
       applyLift(Math.min(keyboardInset, neededLift));
     };
 
+    // Android shrinks the window for the keyboard itself. Measuring mid-animation sees a
+    // transient gap and lifts the whole shell, which then drops back: wait until it settles.
+    const settleMs = /Android/i.test(navigator.userAgent) ? 350 : 0;
+    let settle = 0;
     const requestUpdate = () => {
       if (raf) window.cancelAnimationFrame(raf);
-      raf = window.requestAnimationFrame(update);
+      window.clearTimeout(settle);
+      if (settleMs) settle = window.setTimeout(() => { raf = window.requestAnimationFrame(update); }, settleMs);
+      else raf = window.requestAnimationFrame(update);
     };
 
     const handleFocusIn = (event: FocusEvent) => {
@@ -1036,9 +1056,22 @@ function useMobileCaretKeyboardLift() {
     };
 
     const handleFocusOut = () => {
+      window.clearTimeout(settle);
       focusedElement = null;
       applyLift(0);
     };
+
+    // Coming back from the background with a field still focused makes the IME re-open and the
+    // layout jump. Drop focus when leaving so the return is clean.
+    const handleVisibility = () => {
+      if (document.visibilityState !== "hidden") return;
+      window.clearTimeout(settle);
+      const active = document.activeElement;
+      if (isKeyboardEditableElement(active)) (active as HTMLElement).blur();
+      focusedElement = null;
+      applyLift(0);
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
 
     const handleCaretMove = () => {
       if (focusedElement) requestUpdate();
@@ -1051,18 +1084,24 @@ function useMobileCaretKeyboardLift() {
     document.addEventListener("focusin", handleFocusIn);
     document.addEventListener("focusout", handleFocusOut);
     document.addEventListener("click", handleCaretMove, true);
-    document.addEventListener("keyup", handleCaretMove, true);
-    document.addEventListener("input", handleCaretMove, true);
+    // Typing never needs a re-measure on Android (the window already shrinks for the keyboard);
+    // measuring the caret on every key forces a layout and makes fast typing stutter.
+    if (!settleMs) {
+      document.addEventListener("keyup", handleCaretMove, true);
+      document.addEventListener("input", handleCaretMove, true);
+    }
     viewport?.addEventListener("resize", handleViewportChange);
     viewport?.addEventListener("scroll", handleViewportChange);
 
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
+      window.clearTimeout(settle);
       document.removeEventListener("focusin", handleFocusIn);
       document.removeEventListener("focusout", handleFocusOut);
       document.removeEventListener("click", handleCaretMove, true);
       document.removeEventListener("keyup", handleCaretMove, true);
       document.removeEventListener("input", handleCaretMove, true);
+      document.removeEventListener("visibilitychange", handleVisibility);
       viewport?.removeEventListener("resize", handleViewportChange);
       viewport?.removeEventListener("scroll", handleViewportChange);
       root.style.removeProperty("--mobile-keyboard-lift");
@@ -1095,6 +1134,50 @@ const MusicShellOverlays = memo(function MusicShellOverlays({
   );
 });
 
+const PHONE_LOCK_REQUEST_EVENT = "phone-lock-request";
+
+/** Owns the lock state so locking/unlocking does not re-render the whole desktop. */
+function StartupLock({ enabled, wallpaper, night }: { enabled?: boolean; wallpaper?: string; night: boolean }) {
+  const [phase, setPhase] = useState<"locked" | "leaving" | "gone">(() => (enabled ?? loadPhoneLock().enabled) ? "locked" : "gone");
+  const [asleep, setAsleep] = useState(false);
+  const [image, setImage] = useState(wallpaper || "");
+  const requestRef = useRef(0);
+  const nightRef = useRef(night);
+  nightRef.current = night;
+  const loadImage = useCallback((isNight: boolean) => {
+    const ref = resolvePhoneLockWallpaper(loadPhoneLock(), isNight);
+    const request = ++requestRef.current;
+    if (/^(data:|https?:|blob:)/i.test(ref)) setImage(ref);
+    else if (ref) void import("@/lib/chat-asset-storage").then(({ getChatImageFromIndexedDB }) => getChatImageFromIndexedDB(ref)).then(url => {
+      if (requestRef.current === request) setImage(url || "");
+    }).catch(() => { if (requestRef.current === request) setImage(""); });
+    else setImage("");
+  }, []);
+  useEffect(() => {
+    if (phase === "gone") return;
+    loadImage(night);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [night, phase === "gone"]);
+  useEffect(() => {
+    const lock = () => {
+      if (!loadPhoneLock().enabled) return;
+      setImage("");
+      setAsleep(true);
+      setPhase("locked");
+      loadImage(nightRef.current);
+    };
+    window.addEventListener(PHONE_LOCK_REQUEST_EVENT, lock);
+    return () => window.removeEventListener(PHONE_LOCK_REQUEST_EVENT, lock);
+  }, [loadImage]);
+  useEffect(() => {
+    if (phase !== "leaving") return;
+    const timer = window.setTimeout(() => setPhase("gone"), 240);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+  if (phase === "gone") return null;
+  return <div className="startup-lock" data-leaving={phase === "leaving" || undefined}><PhoneLockScreen ready={true} wallpaper={image} startAsleep={asleep} onEnter={() => { ++requestRef.current; setPhase("leaving"); }} /></div>;
+}
+
 export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialLockEnabled, initialLockWallpaper }: DesktopShellProps) {
   useEffect(() => installKeepAlive(), []);
   useEffect(()=>{const e=new Event("rabbit-inspection-runtime-start");window.dispatchEvent(e);},[]);
@@ -1111,25 +1194,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
     musicOverlayControllerRef.current = controller;
   }, []);
   useMobileCaretKeyboardLift();
-  const [startupLocked,setStartupLocked] = useState(() => initialLockEnabled ?? loadPhoneLock().enabled);
-  const [lockStartsAsleep, setLockStartsAsleep] = useState(false);
-  const [lockWallpaper, setLockWallpaper] = useState(initialLockWallpaper);
-  const lockRequestRef = useRef(0);
-  const lockAppearanceRef = useRef(false);
-  const requestPhoneLock = useCallback(() => {
-    const config = loadPhoneLock();
-    if (!config.enabled) return;
-    const request = ++lockRequestRef.current;
-    setLockWallpaper("");
-    setLockStartsAsleep(true);
-    setStartupLocked(true);
-    const imageRef = resolvePhoneLockWallpaper(config, lockAppearanceRef.current);
-    if (/^(data:|https?:|blob:)/i.test(imageRef)) setLockWallpaper(imageRef);
-    else if (imageRef) void import("@/lib/chat-asset-storage").then(({getChatImageFromIndexedDB})=>getChatImageFromIndexedDB(imageRef)).then(url=>{
-      if (lockRequestRef.current === request) setLockWallpaper(url || "");
-    }).catch(()=>{});
-  }, []);
-
+  // Warm app chunks while the lock screen or desktop is idle so opening them is instant.
+  useEffect(() => preloadLazyApps(), []);
+  const requestPhoneLock = useCallback(() => { window.dispatchEvent(new Event(PHONE_LOCK_REQUEST_EVENT)); }, []);
   const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [layout, setLayout] = useState<DesktopLayout>(DEFAULT_LAYOUT);
   // Dock is an ordered icon-id list (max DOCK_MAX), kept disjoint from `layout`.
@@ -1454,19 +1521,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
   const appearancePreference = draftTheme.cssOverrides["--phone-appearance"] || "day";
   const effectiveAppearance = appearancePreference === "night" || (appearancePreference === "system" && systemNight) ? "night" : "day";
   const renderTheme = useMemo(() => resolveThemeAppearance(draftTheme, effectiveAppearance === "night"), [draftTheme, effectiveAppearance]);
-  lockAppearanceRef.current = effectiveAppearance === "night";
-  useEffect(() => {
-    if (!startupLocked) return;
-    const ref = resolvePhoneLockWallpaper(loadPhoneLock(), effectiveAppearance === "night");
-    let alive = true;
-    const request = ++lockRequestRef.current;
-    if (/^(data:|https?:|blob:)/i.test(ref)) setLockWallpaper(ref);
-    else if (ref) void import("@/lib/chat-asset-storage").then(({getChatImageFromIndexedDB})=>getChatImageFromIndexedDB(ref)).then(url=>{
-      if (alive && lockRequestRef.current === request) setLockWallpaper(url || "");
-    }).catch(()=>{if(alive && lockRequestRef.current===request)setLockWallpaper("");});
-    else setLockWallpaper("");
-    return () => { alive=false; };
-  }, [effectiveAppearance, startupLocked]);
 
   // Mirror the effective phone theme to portal hosts outside the phone shell.
   useEffect(() => {
@@ -1551,14 +1605,17 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
   const shellRef = useRef<HTMLDivElement | null>(null);
   const glassBusyTimerRef = useRef<number>(0);
   const iconGridRef = useRef<HTMLElement | null>(null);
-  const swipeRef = useRef<{
+  const swipeRef = useRef<{ startTime: number;
     startX: number;
     startY: number;
     deltaX: number;
+    pageWidth: number;
     locked: "x" | "y" | null;
     pointerId: number | null;
-  }>({ startX: 0, startY: 0, deltaX: 0, locked: null, pointerId: null });
+  }>({ startTime: 0, startX: 0, startY: 0, deltaX: 0, pageWidth: 0, locked: null, pointerId: null });
   const swipeLayerRef = useRef<HTMLDivElement | null>(null);
+  const swipeDragRafRef = useRef<number | null>(null);
+  const swipeDragPendingRef = useRef(0);
 
   // ── Edit mode (long-press drag) ──
   const [editMode, setEditMode] = useState(false);
@@ -2883,6 +2940,25 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
     }
   }, [collapseMessageNotice]);
 
+  // 点通知直达对应会话；打开会话即清掉它的通知
+  useEffect(() => {
+    if (!isAndroidApp()) return;
+    const open = () => void FloatSystem.consumeNotificationOpen()
+      .then(({ sessionId }) => { if (sessionId) openChatSessionFromNotice(sessionId); })
+      .catch(() => undefined);
+    open();
+    const listening = FloatSystem.addListener("notificationOpen", open);
+    return () => { void listening.then(handle => handle.remove()).catch(() => undefined); };
+  }, [openChatSessionFromNotice]);
+  useEffect(() => {
+    const sessionId = activeApp === "chat" ? activeChatSession?.id : undefined;
+    if (!sessionId) return;
+    const clear = () => { if (!document.hidden) clearChatNotifications(sessionId); };
+    clear();
+    document.addEventListener("visibilitychange", clear);
+    return () => document.removeEventListener("visibilitychange", clear);
+  }, [activeApp, activeChatSession?.id]);
+
   useEffect(()=>{const fn=(e:Event)=>{const id=(e as CustomEvent<{sessionId:string}>).detail?.sessionId;if(!id)return;setActiveApp("chat");setChatInitSessionId(id);window.setTimeout(()=>window.dispatchEvent(new CustomEvent(CHAT_OPEN_SESSION_EVENT,{detail:{sessionId:id}})),30);};window.addEventListener("rabbit-restore-call",fn);return()=>window.removeEventListener("rabbit-restore-call",fn);},[]);
   useEffect(()=>{const fn=(e:Event)=>{const url=(e as CustomEvent<string>).detail;if(url.startsWith('/#sms=')){setSmsOpenThreadId(decodeURIComponent(url.slice(7)));setActiveApp('sms');}else if(url.startsWith('/#phone'))setActiveApp('phone');else setActiveApp('chat');};window.addEventListener('rabbit-notification-open',fn);return()=>window.removeEventListener('rabbit-notification-open',fn);},[]);
   const handleNoticeClick = useCallback(() => {
@@ -2934,7 +3010,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
       const isCurrentMainChat = activeApp === "chat" && activeChatSession?.id === detail.sessionId;
       const isCurrentMiniChat = showMiniChat && miniSessionRef.current?.id === detail.sessionId;
       // 测试弹窗（提示音设置里触发）不受“正在实时聊天则不弹横幅”限制
-      if (!detail.isTest && (isCurrentMainChat || isCurrentMiniChat)) return;
+      const viewing = isCurrentMainChat || isCurrentMiniChat;
+      // 切到后台后，即使停在这个会话里也要发系统通知
+      if (!detail.isTest && !document.hidden && viewing) return;
 
       const sessions = loadChatSessions();
       const session = sessions.find(s => s.id === detail.sessionId);
@@ -2945,13 +3023,18 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
       const char = !isGroup ? chars.find(c => c.id === session.contactId) : null;
       const title = isGroup ? session.groupName || "群聊" : chatContactDisplayName(session.contactId, session);
 
+      const avatar = isGroup ? session.groupAvatar || null : resolveChatCharacterAvatar(char) || detail.avatar || null;
+      if (document.hidden && !detail.isTest) {
+        postChatNotification({ sessionId: detail.sessionId, title, body: detail.body, avatar });
+        if (viewing) return;
+      }
       noticeDragRef.current = { startY: 0, dy: 0, dragging: false, far: false };
       setNoticeDragY(0);
       enqueueIslandNotice({
         sessionId: detail.sessionId,
         title,
         body: "Chat",
-        avatar: isGroup ? session.groupAvatar || null : resolveChatCharacterAvatar(char) || detail.avatar || null,
+        avatar,
         isGroup,
       });
     };
@@ -4075,7 +4158,19 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
   // Live finger offset while dragging — a transient CSS var so moving doesn't
   // re-render. Releasing sets it back to 0 and the CSS transition settles the page.
   const setSwipeDrag = useCallback((px: number) => {
-    swipeLayerRef.current?.style.setProperty("--swipe-drag", `${px}px`);
+    swipeDragPendingRef.current = px;
+    if (swipeDragRafRef.current !== null) return;
+    swipeDragRafRef.current = window.requestAnimationFrame(() => {
+      swipeDragRafRef.current = null;
+      swipeLayerRef.current?.style.setProperty("--swipe-drag", `${swipeDragPendingRef.current}px`);
+    });
+  }, []);
+
+  useEffect(() => () => {
+    if (swipeDragRafRef.current !== null) {
+      window.cancelAnimationFrame(swipeDragRafRef.current);
+      swipeDragRafRef.current = null;
+    }
   }, []);
 
   const handleSwipeStart = useCallback((e: React.PointerEvent) => {
@@ -4090,11 +4185,13 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
     s.startX = e.clientX;
     s.startY = e.clientY;
     s.deltaX = 0;
+    s.startTime = e.timeStamp;
+    s.pageWidth = getSwipePageWidth();
     s.locked = null;
     s.pointerId = e.pointerId;
     // Suppress the settle transition for 1:1 finger tracking while dragging.
     swipeLayerRef.current?.classList.add("phone-swipe-dragging");
-  }, [activeApp, editMode]);
+  }, [activeApp, editMode, getSwipePageWidth]);
 
   // ── 状态栏颜色自适应：检测当前背景亮度 ──
   useEffect(() => {
@@ -4195,7 +4292,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
     // Compute the pixel position from the committed page + finger delta, with
     // rubber-banding past the first/last page, then express it as an offset from
     // the current page's base (= the --swipe-drag CSS var).
-    const pageWidth = getSwipePageWidth();
+    // Width is measured once on pointer-down. Reading layout on every move
+    // forces synchronous WebView layout and makes Android swipes stutter.
+    const pageWidth = s.pageWidth || 390;
     const page = currentPageIndexRef.current;
     let translateX = -page * pageWidth + dx;
     const minTranslateX = -Math.max(0, pageCount - 1) * pageWidth;
@@ -4204,7 +4303,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
 
     s.deltaX = dx;
     setSwipeDrag(translateX + page * pageWidth);
-  }, [editMode, getSwipePageWidth, pageCount, setSwipeDrag]);
+  }, [editMode, pageCount, setSwipeDrag]);
 
   const handleSwipeEnd = useCallback((e: React.PointerEvent) => {
     // Clear long-press
@@ -4240,21 +4339,31 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
 
     const dx = s.deltaX;
     s.deltaX = 0;
-    const pageWidth = getSwipePageWidth();
+    const pageWidth = s.pageWidth || 390;
+    s.pageWidth = 0;
     const swipeThreshold = Math.max(SWIPE_MIN_THRESHOLD, pageWidth * SWIPE_THRESHOLD_RATIO);
 
     const page = currentPageIndexRef.current;
     let targetPageIndex = page;
-    if (Math.abs(dx) > swipeThreshold) {
+    const flick = e.type !== "pointercancel" && Math.abs(dx) > SWIPE_FLICK_MIN_DISTANCE
+      && Math.abs(dx) / Math.max(1, e.timeStamp - s.startTime) > SWIPE_FLICK_VELOCITY;
+    if (flick || Math.abs(dx) > swipeThreshold) {
       targetPageIndex = Math.min(Math.max(0, pageCount - 1), Math.max(0, page + (dx < 0 ? 1 : -1)));
     }
 
     // Re-enable the transition, clear the finger offset, and commit the page.
     // currentPageIndex is the single source of truth → CSS settles to it, no race.
     swipeLayerRef.current?.classList.remove("phone-swipe-dragging");
-    setSwipeDrag(0);
+    // Flush the final offset before committing the page so the settle transition
+    // starts from the exact finger position (not one animation frame behind).
+    swipeDragPendingRef.current = 0;
+    if (swipeDragRafRef.current !== null) {
+      window.cancelAnimationFrame(swipeDragRafRef.current);
+      swipeDragRafRef.current = null;
+    }
+    swipeLayerRef.current?.style.setProperty("--swipe-drag", "0px");
     if (targetPageIndex !== page) setCurrentPageIndex(targetPageIndex);
-  }, [editMode, getSwipePageWidth, pageCount, setSwipeDrag]);
+  }, [editMode, pageCount, setSwipeDrag]);
 
   const handleCloseXiaohongshu = useCallback((isBusy?: boolean) => {
     const shouldKeepMounted = isBusy ?? xiaohongshuBusy;
@@ -4597,7 +4706,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
                 "--desktop-shadow-strength": renderTheme.cssOverrides["--desktop-global-shadow"] ?? (renderTheme.enableGlobalShadows ? "0.5" : "0")
               } as React.CSSProperties}
             >
-              {startupLocked && <div style={{position:"absolute",inset:0,zIndex:12000}}><PhoneLockScreen ready={true} wallpaper={lockWallpaper} startAsleep={lockStartsAsleep} onEnter={() => {++lockRequestRef.current;setStartupLocked(false);}} /></div>}
+              <StartupLock enabled={initialLockEnabled} wallpaper={initialLockWallpaper} night={effectiveAppearance === "night"} />
+              <MusicOrb hidden={activeApp === "music"} islandHidden={draftTheme.hideTopBar || draftTheme.cssOverrides["--status-island-visibility"] === "hidden"} onOpen={() => { setActiveApp("music"); musicOverlayControllerRef.current?.openFullPlayer(); }} />
+              <MusicDesktopLyrics hidden={activeApp === "music"} />
+              <MusicSystemBridge />
               <RelationshipSuggestionPrompt />
               <div className="phone-wallpaper" style={wallpaperStyle} />
 
@@ -4919,6 +5031,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
                 onClose={handleMiniChatClose}
                 onExpand={handleMiniChatExpand}
               >
+                <Suspense fallback={<AppChunkFallback />}>
                 <PhoneChatApp
                   key={miniShareSession?.request ?? 0}
                   initialSessionId={miniShareSession?.id}
@@ -4927,6 +5040,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
                   sharePayload={miniSharePayload}
                   onShareDone={handleMiniShareDone}
                 />
+                </Suspense>
               </MiniAppWindow>
 
               <div
@@ -5176,26 +5290,29 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
                 ) : (
                   <>
                     <section className="phone-app-pane" style={activeApp === "chat" || activeApp === "weverse" || activeApp === "ytb" || activeApp === "netflix" || activeApp === "dwelling" || activeApp === "xiaohongshu" || activeApp === "shopping" || activeApp === "theqoo" || activeApp === toCustomAppIconId("theqoo.float.forum") ? { display: "none" } : undefined}>
-                      {renderAppBody()}
+                      <Suspense fallback={<AppChunkFallback />}>{renderAppBody()}</Suspense>
                     </section>
                     {/* DwellingApp stays mounted while generating — auto-unmounts when idle */}
                     {dwellingMounted && (
                       <section className="phone-app-pane" style={activeApp !== "dwelling" ? { display: "none" } : undefined}>
+                        <Suspense fallback={<AppChunkFallback />}>
                         <DwellingApp
                           onClose={() => setActiveApp(null)}
                           visible={activeApp === "dwelling"}
                           onIdle={() => { if (activeApp !== "dwelling") setDwellingMounted(false); }}
                         />
+                        </Suspense>
                       </section>
                     )}
                   </>
                 )}
-                {(chatVisited||activeApp==="chat")&&<section className="phone-app-pane" style={activeApp!=="chat"?{display:"none"}:undefined}><PhoneChatApp onClose={()=>{setActiveApp(null);setActiveChatSession(null);setChatInitSessionId(null);}} initialSessionId={chatInitSessionId} onSessionChange={setActiveChatSession}/></section>}
-                {(netflixVisited||activeApp==="netflix")&&<section className="phone-app-pane" style={activeApp!=="netflix"?{display:"none"}:undefined}><NetflixApp visible={activeApp==="netflix"} onClose={()=>setActiveApp(null)}/></section>}
-                {(ytbVisited||activeApp==="ytb")&&<section className="phone-app-pane" style={activeApp!=="ytb"?{display:"none"}:undefined}><YtbApp visible={activeApp==="ytb"} onClose={()=>setActiveApp(null)} onNotice={setNotice}/></section>}
-                {(wvsVisited||activeApp==="weverse")&&<section className="phone-app-pane" style={activeApp!=="weverse"?{display:"none"}:undefined}><WeverseApp visible={activeApp==="weverse"} onClose={()=>setActiveApp(null)} onNotice={setNotice}/></section>}
+                {(chatVisited||activeApp==="chat")&&<section className="phone-app-pane" style={activeApp!=="chat"?{display:"none"}:undefined}><Suspense fallback={<AppChunkFallback />}><PhoneChatApp onClose={()=>{setActiveApp(null);setActiveChatSession(null);setChatInitSessionId(null);}} initialSessionId={chatInitSessionId} onSessionChange={setActiveChatSession}/></Suspense></section>}
+                {(netflixVisited||activeApp==="netflix")&&<section className="phone-app-pane" style={activeApp!=="netflix"?{display:"none"}:undefined}><Suspense fallback={<AppChunkFallback />}><NetflixApp visible={activeApp==="netflix"} onClose={()=>setActiveApp(null)}/></Suspense></section>}
+                {(ytbVisited||activeApp==="ytb")&&<section className="phone-app-pane" style={activeApp!=="ytb"?{display:"none"}:undefined}><Suspense fallback={<AppChunkFallback />}><YtbApp visible={activeApp==="ytb"} onClose={()=>setActiveApp(null)} onNotice={setNotice}/></Suspense></section>}
+                {(wvsVisited||activeApp==="weverse")&&<section className="phone-app-pane" style={activeApp!=="weverse"?{display:"none"}:undefined}><Suspense fallback={<AppChunkFallback />}><WeverseApp visible={activeApp==="weverse"} onClose={()=>setActiveApp(null)} onNotice={setNotice}/></Suspense></section>}
                 {xiaohongshuMounted && (
                   <section className="phone-app-pane" style={activeApp !== "xiaohongshu" ? { display: "none" } : undefined}>
+                    <Suspense fallback={<AppChunkFallback />}>
                     <XiaohongshuApp
                       onClose={handleCloseXiaohongshu}
                       onNotice={setNotice}
@@ -5208,10 +5325,12 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
                         }
                       }}
                     />
+                    </Suspense>
                   </section>
                 )}
                 {shoppingMounted && (
                   <section className="phone-app-pane" style={activeApp !== "shopping" ? { display: "none" } : undefined}>
+                    <Suspense fallback={<AppChunkFallback />}>
                     <ShoppingApp
                       onClose={handleCloseShopping}
                       visible={activeApp === "shopping"}
@@ -5223,10 +5342,12 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
                         }
                       }}
                     />
+                    </Suspense>
                   </section>
                 )}
                 {theqooMounted && (
                   <section className="phone-app-pane" style={activeApp !== "theqoo" ? { display: "none" } : undefined}>
+                    <Suspense fallback={<AppChunkFallback />}>
                     <TheqooApp
                       onClose={handleCloseTheqoo}
                       onNotice={setNotice}
@@ -5239,6 +5360,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets, initialL
                         }
                       }}
                     />
+                    </Suspense>
                   </section>
                 )}
                 {marketTheqooMounted && (() => {

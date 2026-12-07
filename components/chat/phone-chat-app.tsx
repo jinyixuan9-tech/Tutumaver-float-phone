@@ -11,7 +11,8 @@ import { MomentsFeed } from "./moments-feed";
 import { ChatRoom } from "./chat-room";
 import { MascotChatRoom } from "./mascot-chat-room";
 import { UserProfilePanel } from "./user-profile-panel";
-import { ChatSession, loadChatSessions, pushChatMessage, hydrateChatStorage, markChatSessionRead, setActiveChatSessionId } from "@/lib/chat-storage";
+import { ChatSession, loadChatSessions, pushChatMessage, hydrateChatStorage, markChatSessionRead, setActiveChatSessionId, resolveChatBackgroundImage } from "@/lib/chat-storage";
+import { preloadChatImage } from "@/lib/chat-wallpaper-cache";
 import { notifyMascotPageContext } from "@/lib/mascot-events";
 import { loadCharacters } from "@/lib/character-storage";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
@@ -33,13 +34,16 @@ export type PhoneChatAppProps = {
 
 export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSessionId, onSessionChange, sharePayload, onShareDone }: PhoneChatAppProps) {
     const appRoot=useRef<HTMLDivElement>(null);
-    useAppBack(()=>{if(activeSession){setActiveSession(null);setActiveTab("messages");}else if(appearanceOpen)setAppearanceOpen(false);else onClose();},()=>!!appRoot.current?.getClientRects().length,15);
-    useEffect(()=>{const fn=(event:Event)=>{const d=(event as CustomEvent).detail||{};if(d.app!=='chat'||!appRoot.current?.getClientRects().length)return;if(d.view==='thread'&&d.sessionId){const session=loadChatSessions().find(s=>s.id===d.sessionId);if(session){setActiveSession(session);setActiveTab('messages');}}else{setActiveSession(null);setActiveTab(d.view==='feeds'?'feeds':d.view==='contacts'?'contacts':'messages');}};window.addEventListener('rabbit-reverse-page',fn);if(reversePageIntent())fn(new CustomEvent('rabbit-reverse-page',{detail:reversePageIntent()}));return()=>window.removeEventListener('rabbit-reverse-page',fn);},[]);
-    useEffect(()=>{const share=()=>{if(!appRoot.current?.getClientRects().length)return;setActiveSession(null);setActiveTab('feeds');};window.addEventListener('chat-screenshot-to-moments',share);return()=>window.removeEventListener('chat-screenshot-to-moments',share);},[]);
+    useAppBack(()=>{if(activeSession){setActiveSession(null);switchTab("messages");}else if(appearanceOpen)setAppearanceOpen(false);else onClose();},()=>!!appRoot.current?.getClientRects().length,15);
+    useEffect(()=>{const fn=(event:Event)=>{const d=(event as CustomEvent).detail||{};if(d.app!=='chat'||!appRoot.current?.getClientRects().length)return;if(d.view==='thread'&&d.sessionId){const session=loadChatSessions().find(s=>s.id===d.sessionId);if(session){setActiveSession(session);switchTab('messages');}}else{setActiveSession(null);switchTab(d.view==='feeds'?'feeds':d.view==='contacts'?'contacts':'messages');}};window.addEventListener('rabbit-reverse-page',fn);if(reversePageIntent())fn(new CustomEvent('rabbit-reverse-page',{detail:reversePageIntent()}));return()=>window.removeEventListener('rabbit-reverse-page',fn);},[]);
+    useEffect(()=>{const share=()=>{if(!appRoot.current?.getClientRects().length)return;setActiveSession(null);switchTab('feeds');};window.addEventListener('chat-screenshot-to-moments',share);return()=>window.removeEventListener('chat-screenshot-to-moments',share);},[]);
     const [activeTab, setActiveTab] = useState<TabKey>("contacts");
+    // Keep each chat tab mounted after its first visit. Recreating Moments/Profile on
+    // every tab switch caused visible blank-frame flashes and repeated data hydration.
+    const [visitedTabs, setVisitedTabs] = useState<Set<TabKey>>(() => new Set(["contacts"]));
     const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
     const [activeMascot, setActiveMascot] = useState(false);
-    useEffect(()=>{if(!initialSessionId)return;const s=loadChatSessions().find(s=>s.id===initialSessionId);if(s){setActiveSession(s);setActiveTab("messages");}},[initialSessionId]);
+    useEffect(()=>{if(!initialSessionId)return;const s=loadChatSessions().find(s=>s.id===initialSessionId);if(s){setActiveSession(s);switchTab("messages");}},[initialSessionId]);
     // Chat app-level custom CSS (affects all chat pages, lower priority than per-session CSS)
     const [chatAppCSS, setChatAppCSS] = useState(() =>
         typeof window !== "undefined" ? kvGet("chat-app-custom-css") || "" : ""
@@ -47,6 +51,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
     // Cache all visited sessions so their ChatRoom stays mounted (hidden)
     const [visitedSessions, setVisitedSessions] = useState<Map<string, ChatSession>>(new Map());
     const [dbReady, setDbReady] = useState(false);
+    const [dbLoadError, setDbLoadError] = useState(false);
     const [nightMode, setNightMode] = useState(loadChatNightMode);
     useEffect(() => {
         const sync = () => setNightMode(loadChatNightMode());
@@ -64,20 +69,38 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
         return () => { window.removeEventListener(CHAT_APPEARANCE_OPEN, open); window.removeEventListener("keydown", close); };
     }, []);
     const [hideTabBar, setHideTabBar] = useState(false);
+    function switchTab(tab: TabKey) {
+        setActiveTab(tab);
+        setVisitedTabs(previous => previous.has(tab) ? previous : new Set(previous).add(tab));
+        setHideTabBar(false);
+    }
     // A room is a full-screen overlay. When it closes, the message-list tabs must
     // not inherit a stale hide request from a previously mounted Moments/gallery page.
 
     // Hydrate IndexedDB → in-memory caches on mount
     useEffect(() => {
+        let cancelled = false;
         hydrateChatStorage().then(() => {
+            if (cancelled) return;
             setNightMode(loadChatNightMode());
+            setDbLoadError(false);
             setDbReady(true);
+            // Warm every chat wallpaper now, so opening a room never shows a blank frame.
+            const warm = () => {
+                for (const sess of loadChatSessions()) void preloadChatImage(resolveChatBackgroundImage(sess));
+            };
+            const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+            if (idle) idle(warm, { timeout: 1500 }); else window.setTimeout(warm, 200);
             // Resolve initial session after hydration
             if (initialSessionId) {
                 const s = loadChatSessions().find(s => s.id === initialSessionId);
                 if (s) setActiveSession(s);
             }
+        }).catch(err => {
+            console.error("[PhoneChatApp] chat database load failed; refusing to show empty account:", err);
+            if (!cancelled) setDbLoadError(true);
         });
+        return () => { cancelled = true; };
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     // React to external session navigation (e.g., incoming call acceptance)
@@ -100,7 +123,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
         if (sharePayload) {
             setActiveSession(null);
             setActiveMascot(false);
-            setActiveTab("contacts");
+            switchTab("contacts");
         }
     }, [sharePayload]);
 
@@ -112,7 +135,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
             if (!session) return;
             setActiveMascot(false);
             setActiveSession(session);
-            setActiveTab("messages");
+            switchTab("messages");
         };
         window.addEventListener(CHAT_OPEN_SESSION_EVENT, handler);
         return () => window.removeEventListener(CHAT_OPEN_SESSION_EVENT, handler);
@@ -149,7 +172,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
             addContactReturnSessionRef.current = activeSessionIdRef.current;
             setActiveSession(null);
             setActiveMascot(false);
-            setActiveTab("contacts");
+            switchTab("contacts");
             setPendingAddContactId(characterId);
         };
         window.addEventListener(CHAT_OPEN_ADD_CONTACT_EVENT, handler);
@@ -252,13 +275,13 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
         }
         setActiveMascot(false);
         setActiveSession(sess);
-        setActiveTab("messages");
+        switchTab("messages");
     };
 
     const handleSelectMascot = () => {
         setActiveSession(null);
         setActiveMascot(true);
-        setActiveTab("messages");
+        switchTab("messages");
     };
 
     // Listen for CSS updates from settings panel
@@ -275,8 +298,42 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
         return () => window.removeEventListener("chat-hide-tabbar", onHide);
     }, []);
 
-    // Wait for IndexedDB hydration before rendering
-    if (!dbReady) return null;
+    // Render an immediate lightweight shell while IndexedDB hydrates. Returning null
+    // here left the entire chat app blank for the full database-read duration.
+    if (!dbReady && dbLoadError) {
+        return (
+            <div ref={appRoot} data-chat-theme={nightMode ? "dark" : "light"} className="chat-app absolute inset-0 z-10 flex flex-col items-center justify-center gap-4 overflow-hidden bg-[var(--c-bg)] px-6 text-center" role="alert">
+                <div className="text-base font-semibold text-[var(--c-text)]">聊天资料暂时无法读取</div>
+                <p className="max-w-sm text-sm text-[var(--c-sub)]">为保护原有资料，Float 已暂停加载和保存，没有把空白数据当成新账号。请重试读取，不要清除应用数据或浏览器缓存。</p>
+                <button type="button" className="rounded-full border border-[var(--c-border)] px-5 py-2 text-sm text-[var(--c-text)]" onClick={() => {
+                    setDbLoadError(false);
+                    hydrateChatStorage().then(() => {
+                        setNightMode(loadChatNightMode());
+                        setDbReady(true);
+                    }).catch(err => {
+                        console.error("[PhoneChatApp] chat database retry failed:", err);
+                        setDbLoadError(true);
+                    });
+                }}>重试读取资料</button>
+            </div>
+        );
+    }
+    if (!dbReady) {
+        return (
+            <div ref={appRoot} data-chat-theme={nightMode ? "dark" : "light"} className="chat-app absolute inset-0 z-10 flex flex-col overflow-hidden bg-[var(--c-bg)]" role="status" aria-live="polite" aria-busy="true">
+                <header className="flex h-14 shrink-0 items-center border-b border-[var(--c-border)] px-5">
+                    <span className="text-base font-semibold text-[var(--c-text)]">聊天</span>
+                </header>
+                <div className="flex-1 space-y-4 overflow-hidden px-4 py-5">
+                    <div className="h-11 w-full animate-pulse rounded-xl bg-[var(--c-border)] opacity-60" />
+                    <div className="h-16 w-full animate-pulse rounded-xl bg-[var(--c-border)] opacity-45" />
+                    <div className="h-16 w-full animate-pulse rounded-xl bg-[var(--c-border)] opacity-45" />
+                    <div className="h-16 w-full animate-pulse rounded-xl bg-[var(--c-border)] opacity-45" />
+                    <div className="pt-2 text-center text-xs text-[var(--c-sub)]">正在载入聊天内容</div>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div ref={appRoot}
@@ -290,35 +347,37 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
             {appearanceOpen && <div className="chat-appearance-scrim" onClick={() => setAppearanceOpen(false)}><section role="dialog" aria-modal="true" aria-labelledby="chat-appearance-title" className="chat-appearance-dialog" onClick={event => event.stopPropagation()}><h2 id="chat-appearance-title">{nightMode ? "切换日间模式" : "切换夜间模式"}</h2><div className="chat-appearance-actions"><button type="button" autoFocus onClick={() => {const next = !nightMode;saveChatNightMode(next);setNightMode(next);setAppearanceOpen(false);}}>确认</button><button type="button" onClick={() => setAppearanceOpen(false)}>取消</button></div></section></div>}
             {/* The Main Content Area */}
             <div className="chat-main-content relative flex-1 flex flex-col overflow-hidden" {...(activeSession || activeMascot ? { "data-covered-by-room": "" } : {})}>
-                {activeTab === "messages" && <ChatMessageList onCloseApp={onClose} activeSession={activeSession} onSelectSession={(session) => { setActiveMascot(false); setActiveSession(session); }} onSelectMascot={handleSelectMascot} />}
-                {activeTab === "contacts" && (
-                    <ChatContactsList
-                        onCloseApp={onClose}
-                        onSelectSession={handleSelectContact}
-                        onSelectMascot={handleSelectMascot}
-                        onOpenMoments={() => setActiveTab("feeds")}
-                        pendingAddContactId={pendingAddContactId}
-                        onPendingAddContactConsumed={() => setPendingAddContactId(null)}
-                        onPendingAddContactBack={() => {
-                            const sessionId = addContactReturnSessionRef.current;
-                            addContactReturnSessionRef.current = null;
-                            if (!sessionId) return;
-                            const session = loadChatSessions().find(s => s.id === sessionId);
-                            if (!session) return;
-                            setActiveSession(session);
-                            setActiveTab("messages");
-                        }}
-                    />
+                {visitedTabs.has("messages") && <div className="contents" style={{ display: activeTab === "messages" ? "contents" : "none" }}><ChatMessageList onCloseApp={onClose} activeSession={activeSession} onSelectSession={(session) => { setActiveMascot(false); setActiveSession(session); }} onSelectMascot={handleSelectMascot} /></div>}
+                {visitedTabs.has("contacts") && (
+                    <div className="contents" style={{ display: activeTab === "contacts" ? "contents" : "none" }}>
+                        <ChatContactsList
+                            onCloseApp={onClose}
+                            onSelectSession={handleSelectContact}
+                            onSelectMascot={handleSelectMascot}
+                            onOpenMoments={() => switchTab("feeds")}
+                            pendingAddContactId={pendingAddContactId}
+                            onPendingAddContactConsumed={() => setPendingAddContactId(null)}
+                            onPendingAddContactBack={() => {
+                                const sessionId = addContactReturnSessionRef.current;
+                                addContactReturnSessionRef.current = null;
+                                if (!sessionId) return;
+                                const session = loadChatSessions().find(s => s.id === sessionId);
+                                if (!session) return;
+                                setActiveSession(session);
+                                switchTab("messages");
+                            }}
+                        />
+                    </div>
                 )}
-                {activeTab === "feeds" && <MomentsFeed onCloseApp={onClose} />}
-                {activeTab === "me" && <UserProfilePanel onClose={() => setActiveTab("contacts")} />}
+                {visitedTabs.has("feeds") && <div className="contents" style={{ display: activeTab === "feeds" ? "contents" : "none" }}><MomentsFeed onCloseApp={onClose} /></div>}
+                {visitedTabs.has("me") && <div className="contents" style={{ display: activeTab === "me" ? "contents" : "none" }}><UserProfilePanel onClose={() => switchTab("contacts")} /></div>}
             </div>
 
             {/* Bottom Navigation Bar — hide when inside a chat room */}
             <nav className="chat-tab-bar chat-bottom-glass-bar" data-ui="nav" style={{ display: activeSession || activeMascot || hideTabBar ? "none" : undefined }}>
                 <button
                     className={`chat-tab ${activeTab === "contacts" ? "chat-tab-active" : ""}`}
-                    onClick={() => setActiveTab("contacts")}
+                    onClick={() => switchTab("contacts")}
                     type="button"
                     aria-label="联系人"
                     aria-current={activeTab === "contacts" ? "page" : undefined}
@@ -327,7 +386,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                 </button>
                 <button
                     className={`chat-tab ${activeTab === "messages" ? "chat-tab-active" : ""}`}
-                    onClick={() => setActiveTab("messages")}
+                    onClick={() => switchTab("messages")}
                     type="button"
                     aria-label="消息"
                     aria-current={activeTab === "messages" ? "page" : undefined}
@@ -336,7 +395,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                 </button>
                 <button
                     className={`chat-tab ${activeTab === "feeds" ? "chat-tab-active" : ""}`}
-                    onClick={() => setActiveTab("feeds")}
+                    onClick={() => switchTab("feeds")}
                     type="button"
                     aria-label="动态"
                     aria-current={activeTab === "feeds" ? "page" : undefined}
@@ -345,7 +404,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                 </button>
                 <button
                     className={`chat-tab ${activeTab === "me" ? "chat-tab-active" : ""}`}
-                    onClick={() => setActiveTab("me")}
+                    onClick={() => switchTab("me")}
                     type="button"
                     aria-label="主页"
                     aria-current={activeTab === "me" ? "page" : undefined}
@@ -355,21 +414,22 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
             </nav>
 
             {/* Chat Rooms — all visited sessions stay mounted, only active one is visible */}
-            {[...visitedSessions.values()].map(sess => (
+            {(activeSession && !visitedSessions.has(activeSession.id) ? [...visitedSessions.values(), activeSession] : [...visitedSessions.values()]).map(sess => (
                 <div key={sess.id} style={{ display: activeSession?.id === sess.id ? undefined : 'none' }} className="chat-room-layer absolute inset-0">
-                    <ChatRoom
-                        session={sess}
-                        onBack={() => setActiveSession(null)}
-                        onDeleted={() => {
-                            // 会话已删除：把缓存的聊天室一并卸载，避免僵尸挂载
-                            setVisitedSessions(prev => {
-                                const next = new Map(prev);
-                                next.delete(sess.id);
-                                return next;
-                            });
-                            setActiveSession(null);
-                        }}
-                    />
+                        <ChatRoom
+                            session={sess}
+                            active={activeSession?.id === sess.id}
+                            onBack={() => setActiveSession(null)}
+                            onDeleted={() => {
+                                // 会话已删除：把缓存的聊天室一并卸载，避免僵尸挂载
+                                setVisitedSessions(prev => {
+                                    const next = new Map(prev);
+                                    next.delete(sess.id);
+                                    return next;
+                                });
+                                setActiveSession(null);
+                            }}
+                        />
                 </div>
             ))}
             {activeMascot && (

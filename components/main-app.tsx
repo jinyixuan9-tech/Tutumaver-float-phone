@@ -16,6 +16,7 @@ import { preparePhoneLockForFirstPaint, type PreparedPhoneLock } from "@/lib/pho
 import { MusicProvider } from "@/lib/music-context";
 import { startContactRecommendationScheduler } from "@/lib/contact-recommendation";
 import { acknowledgeResourceStartup } from "@/lib/resource-updates";
+import { UpdateNotifier } from "@/components/update-notifier";
 import { hydrateKvDb, isKvHydrated } from "@/lib/kv-db";
 import { getThemeAssetMap, readThemeProfile } from "@/lib/theme-storage";
 import { resolveActiveIconSkins, type ThemeProfile } from "@/lib/theme-types";
@@ -228,6 +229,17 @@ export function MainApp() {
   const [hydrated, setHydrated] = useState(false);
   const [preparedPhoneLock, setPreparedPhoneLock] = useState<PreparedPhoneLock | null>(null);
   useEffect(() => { if (!hydrated) return; const frame = requestAnimationFrame(() => { void acknowledgeResourceStartup(); }); return () => cancelAnimationFrame(frame); }, [hydrated]);
+  useEffect(() => {
+    if (!hydrated) return;
+    let cleanup: (() => void) | undefined;
+    const cancelIdle = scheduleIdleTask(() => {
+      cleanup = startContactRecommendationScheduler();
+    });
+    return () => {
+      cancelIdle();
+      cleanup?.();
+    };
+  }, [hydrated]);
   const [splashDismissed, setSplashDismissed] = useState(false);
   const [kvHydrateFailed, setKvHydrateFailed] = useState(false);
   const [initAttempt, setInitAttempt] = useState(0);
@@ -246,8 +258,6 @@ export function MainApp() {
 
   useEffect(() => {
     let cancelled = false;
-    let recommendationCleanup: (() => void) | undefined;
-
     // 申请持久化存储：批准后 iOS/安卓不会再因存储压力擅自回收 IndexedDB
     // （摊主钥匙、聊天记录等都存在里面）。静默尽力而为，被拒也无碍。
     void navigator.storage?.persist?.().catch(() => {});
@@ -262,19 +272,23 @@ export function MainApp() {
         return;
       }
       setKvHydrateFailed(false);
-      recommendationCleanup = startContactRecommendationScheduler();
-
-      const nextPreparedLock = await preparePhoneLockForFirstPaint();
-      if (cancelled) return;
-
-      let nextPreparedTheme: PreparedDesktopTheme | null = null;
+      // Lock wallpaper and desktop theme are independent reads. Start them together
+      // so startup does not pay the sum of both IndexedDB/image decode times.
+      const lockPromise = preparePhoneLockForFirstPaint().catch((error) => {
+        console.warn("[MainApp] phone lock preload failed:", error);
+        return null;
+      });
+      let themePromise: Promise<PreparedDesktopTheme | null> = Promise.resolve(null);
       try {
         ensureBuiltinAppleFont();
-        nextPreparedTheme = await prepareDesktopThemeForFirstPaint();
+        themePromise = prepareDesktopThemeForFirstPaint().catch((error) => {
+          console.warn("[MainApp] desktop theme preload failed:", error);
+          return null;
+        });
       } catch (error) {
-        console.warn("[MainApp] desktop theme preload failed:", error);
+        console.warn("[MainApp] desktop theme setup failed:", error);
       }
-
+      const [nextPreparedLock, nextPreparedTheme] = await Promise.all([lockPromise, themePromise]);
       if (cancelled) return;
       setPreparedDesktopTheme(nextPreparedTheme);
       setPreparedPhoneLock(nextPreparedLock);
@@ -288,7 +302,6 @@ export function MainApp() {
     const isMobile = isMobileShell();
     if (!isMobile) return () => {
       cancelled = true;
-      recommendationCleanup?.();
     };
 
     function tryFullscreen() {
@@ -300,7 +313,6 @@ export function MainApp() {
     document.addEventListener("click", tryFullscreen);
     return () => {
       cancelled = true;
-      recommendationCleanup?.();
       document.removeEventListener("click", tryFullscreen);
     };
   }, [initAttempt]);
@@ -340,6 +352,7 @@ export function MainApp() {
               initialThemeAssets={preparedDesktopTheme?.assets}
             />
             <OfflinePushRevampAnnouncement />
+            <UpdateNotifier />
             <CloudBackupScheduler />
             <AndroidLocalBackupScheduler />
             <MediaMaintenanceScheduler />

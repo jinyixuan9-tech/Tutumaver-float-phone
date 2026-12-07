@@ -32,6 +32,55 @@ const LS_SESSIONS_KEY = "ai_phone_chat_sessions_v1";
 const LS_CONTACTS_KEY = "ai_phone_chat_contacts_v1";
 const LS_MIGRATED_FLAG = "ai_phone_idb_migrated_v1";
 
+const CHAT_RECOVERY_DB = "AiPhoneChatRecoveryDB";
+const CHAT_RECOVERY_SNAPSHOT_ID = "latest";
+
+async function saveChatRecoverySnapshot(data: { messages: ChatMessage[]; sessions: ChatSession[]; contacts: ChatContact[] }): Promise<void> {
+    if (data.messages.length + data.sessions.length + data.contacts.length === 0) return;
+    const recovery = new Dexie(CHAT_RECOVERY_DB);
+    recovery.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" });
+    try {
+        await recovery.open();
+        await recovery.transaction("rw", recovery.table("messages"), recovery.table("sessions"), recovery.table("contacts"), recovery.table("snapshots"), async () => {
+            await recovery.table("messages").clear();
+            await recovery.table("sessions").clear();
+            await recovery.table("contacts").clear();
+            if (data.messages.length) await recovery.table("messages").bulkPut(data.messages);
+            if (data.sessions.length) await recovery.table("sessions").bulkPut(data.sessions);
+            if (data.contacts.length) await recovery.table("contacts").bulkPut(data.contacts);
+            await recovery.table('snapshots').put({ id: CHAT_RECOVERY_SNAPSHOT_ID, createdAt: Date.now() });
+        });
+    } finally { recovery.close(); }
+}
+
+async function restoreChatRecoverySnapshot(): Promise<{ messages: ChatMessage[]; sessions: ChatSession[]; contacts: ChatContact[] } | null> {
+    const recovery = new Dexie(CHAT_RECOVERY_DB);
+    recovery.version(1).stores({ snapshots: "id, createdAt" });
+    try {
+        await recovery.open();
+        const snapshot = await recovery.table("snapshots").get(CHAT_RECOVERY_SNAPSHOT_ID);
+        if (!snapshot) return null;
+        const [messages, sessions, contacts] = await Promise.all([recovery.table("messages").toArray(), recovery.table("sessions").toArray(), recovery.table("contacts").toArray()]);
+        const data = { messages: messages as ChatMessage[], sessions: sessions as ChatSession[], contacts: contacts as ChatContact[] };
+        if (data.messages.length + data.sessions.length + data.contacts.length === 0) return null;
+        await chatDb.transaction("rw", chatDb.messages, chatDb.sessions, chatDb.contacts, async () => {
+            await chatDb.messages.bulkPut(data.messages);
+            await chatDb.sessions.bulkPut(data.sessions);
+            await chatDb.contacts.bulkPut(data.contacts);
+        });
+        console.warn("[ChatDB] Restored empty live DB from recovery snapshot.");
+        return data;
+    } finally { recovery.close(); }
+}
+
+
+function mirrorRecoveryWrite(work: () => Promise<unknown>): void {
+    work().catch(err => { console.warn("[ChatDB] Recovery mirror write failed:", err); reportStorageFailure(err); });
+}
+async function checkpointChatData(data: { messages: ChatMessage[]; sessions: ChatSession[]; contacts: ChatContact[] }): Promise<void> {
+    await saveChatRecoverySnapshot(data).catch(err => { console.warn('[ChatDB] Recovery snapshot write failed:', err); reportStorageFailure(err); });
+}
+
 /**
  * Initialize IndexedDB and migrate data from localStorage if needed.
  * Returns the loaded data for the in-memory caches.
@@ -87,8 +136,10 @@ export async function initChatDb(): Promise<{
             // 标记写失败（localStorage 配额满）只是性能问题，绝不能连带
             // 丢弃已读出的 IndexedDB 数据。
             markMigrated();
+            const data = { messages, sessions, contacts };
+            await checkpointChatData(data);
             console.log(`[ChatDB] Migration flag missing but IndexedDB has data; reusing it: ${messages.length} messages, ${sessions.length} sessions, ${contacts.length} contacts`);
-            return { messages, sessions, contacts };
+            return data;
         }
 
         // First run after migration: move localStorage data → IndexedDB
@@ -100,6 +151,13 @@ export async function initChatDb(): Promise<{
             const lsMessages: ChatMessage[] = rawMessages ? JSON.parse(rawMessages) : [];
             const lsSessions: ChatSession[] = rawSessions ? JSON.parse(rawSessions) : [];
             const lsContacts: ChatContact[] = rawContacts ? JSON.parse(rawContacts) : [];
+
+            // If migration metadata and the legacy payload are both gone, recover
+            // the last known-good copy instead of silently initializing empty data.
+            if (lsMessages.length + lsSessions.length + lsContacts.length === 0) {
+                const recovered = await restoreChatRecoverySnapshot();
+                if (recovered) { markMigrated(); return recovered; }
+            }
 
             if (lsMessages.length > 0) {
                 await chatDb.messages.bulkPut(lsMessages);
@@ -117,9 +175,10 @@ export async function initChatDb(): Promise<{
             window.localStorage.removeItem(LS_SESSIONS_KEY);
             window.localStorage.removeItem(LS_CONTACTS_KEY);
 
+            const migrated = { messages: lsMessages, sessions: lsSessions, contacts: lsContacts };
+            await checkpointChatData(migrated);
             console.log(`[ChatDB] Migrated from localStorage: ${lsMessages.length} messages, ${lsSessions.length} sessions, ${lsContacts.length} contacts`);
-
-            return { messages: lsMessages, sessions: lsSessions, contacts: lsContacts };
+            return migrated;
         } catch (err) {
             console.error("[ChatDB] Migration failed, falling back to localStorage:", err);
             // If migration fails, load from localStorage as fallback
@@ -130,11 +189,14 @@ export async function initChatDb(): Promise<{
         }
     }
 
-    // Already migrated: load from IndexedDB (with retries)
+    // An unexpectedly empty live DB is not assumed to be a fresh install.
     const loaded = await loadFromIndexedDbWithRetries();
-    if (!loaded) {
-        throw new Error("[ChatDB] Failed to load after 3 attempts");
+    if (!loaded) throw new Error("[ChatDB] Failed to load after 3 attempts");
+    if (alreadyMigrated && loaded.messages.length + loaded.sessions.length + loaded.contacts.length === 0) {
+        const recovered = await restoreChatRecoverySnapshot();
+        if (recovered) { markMigrated(); return recovered; }
     }
+    await checkpointChatData(loaded);
     return loaded;
 }
 
@@ -185,10 +247,12 @@ function safeParse<T>(raw: string | null): T[] {
 export function dbPutMessage(msg: ChatMessage, onCommitted?:()=>void): void {
     pendingMessages.set(msg.id,msg);
     chatDb.messages.put(msg).then(()=>{if(pendingMessages.get(msg.id)===msg)pendingMessages.delete(msg.id);onCommitted?.();}).catch(err => { console.warn("[ChatDB] put message failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("messages").put(msg); } finally { db.close(); } });
 }
 
 export function dbPutMessages(msgs: ChatMessage[]): void {
     chatDb.messages.bulkPut(msgs).catch(err => { console.warn("[ChatDB] bulkPut messages failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("messages").bulkPut(msgs); } finally { db.close(); } });
 }
 
 // 可等待、错误上抛、分块提交的批量写入。导入聊天记录这类大批量落库必须
@@ -200,30 +264,38 @@ export async function dbBulkPutMessages(msgs: ChatMessage[]): Promise<void> {
     for (let start = 0; start < msgs.length; start += DB_BULK_PUT_CHUNK) {
         await chatDb.messages.bulkPut(msgs.slice(start, start + DB_BULK_PUT_CHUNK));
     }
+    const db = new Dexie(CHAT_RECOVERY_DB);
+    db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" });
+    try { for (let start = 0; start < msgs.length; start += DB_BULK_PUT_CHUNK) await db.table("messages").bulkPut(msgs.slice(start, start + DB_BULK_PUT_CHUNK)); } finally { db.close(); }
 }
 
 export function dbDeleteMessage(id: string): void {
     pendingMessages.delete(id);
     chatDb.messages.delete(id).catch(err => { console.warn("[ChatDB] delete message failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("messages").delete(id); } finally { db.close(); } });
 }
 
 export function dbDeleteMessagesBySession(sessionId: string): void {
     for(const [id,m] of pendingMessages)if(m.sessionId===sessionId)pendingMessages.delete(id);
     chatDb.messages.where("sessionId").equals(sessionId).delete()
         .catch(err => { console.warn("[ChatDB] delete session messages failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("messages").where("sessionId").equals(sessionId).delete(); } finally { db.close(); } });
 }
 
 export function dbDeleteMessagesByIds(ids: string[]): void {
     for(const id of ids)pendingMessages.delete(id);
     chatDb.messages.bulkDelete(ids).catch(err => { console.warn("[ChatDB] bulkDelete messages failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("messages").bulkDelete(ids); } finally { db.close(); } });
 }
 
 export function dbPutSession(session: ChatSession): void {
     chatDb.sessions.put(session).catch(err => { console.warn("[ChatDB] put session failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("sessions").put(session); } finally { db.close(); } });
 }
 
 export function dbPutSessions(sessions: ChatSession[]): void {
     chatDb.sessions.bulkPut(sessions).catch(err => { console.warn("[ChatDB] bulkPut sessions failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("sessions").bulkPut(sessions); } finally { db.close(); } });
 }
 
 export function dbReplaceSessions(sessions: ChatSession[]): void {
@@ -231,18 +303,22 @@ export function dbReplaceSessions(sessions: ChatSession[]): void {
         await chatDb.sessions.clear();
         await chatDb.sessions.bulkPut(sessions);
     }).catch(err => { console.warn("[ChatDB] replace sessions failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.transaction("rw", db.table("sessions"), async () => { await db.table("sessions").clear(); await db.table("sessions").bulkPut(sessions); }); } finally { db.close(); } });
 }
 
 export function dbDeleteSession(id: string): void {
     chatDb.sessions.delete(id).catch(err => { console.warn("[ChatDB] delete session failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("sessions").delete(id); } finally { db.close(); } });
 }
 
 export function dbPutContacts(contacts: ChatContact[]): void {
     chatDb.contacts.bulkPut(contacts).catch(err => { console.warn("[ChatDB] bulkPut contacts failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("contacts").bulkPut(contacts); } finally { db.close(); } });
 }
 
 export function dbClearContacts(): void {
     chatDb.contacts.clear().catch(err => { console.warn("[ChatDB] clear contacts failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("contacts").clear(); } finally { db.close(); } });
 }
 
 export function dbReplaceContacts(contacts: ChatContact[]): void {
@@ -250,7 +326,8 @@ export function dbReplaceContacts(contacts: ChatContact[]): void {
         await chatDb.contacts.clear();
         await chatDb.contacts.bulkPut(contacts);
     }).catch(err => { console.warn("[ChatDB] replaceContacts failed:",err);reportStorageFailure(err); });
+    mirrorRecoveryWrite(async () => { const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.transaction("rw", db.table("contacts"), async () => { await db.table("contacts").clear(); await db.table("contacts").bulkPut(contacts); }); } finally { db.close(); } });
 }
 
 const pendingMessages=new Map<string,ChatMessage>();
-export async function flushPendingChatMessages(){for(const [id,message] of pendingMessages){await chatDb.messages.put(message);if(pendingMessages.get(id)===message)pendingMessages.delete(id);}}
+export async function flushPendingChatMessages(){for(const [id,message] of pendingMessages){await chatDb.messages.put(message); const db = new Dexie(CHAT_RECOVERY_DB); db.version(2).stores({ snapshots: "id, createdAt", messages: "id, sessionId, createdAt", sessions: "id, contactId", contacts: "id, characterId" }); try { await db.table("messages").put(message); } finally { db.close(); } if(pendingMessages.get(id)===message)pendingMessages.delete(id); }}
