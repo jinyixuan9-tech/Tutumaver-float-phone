@@ -1,0 +1,23 @@
+name: Verify archived memory scroll and order
+on:
+  push:
+    branches: [verify-archive-memory-1225]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/check-archive-memory-display.cjs
+      - run: TZ=Asia/Shanghai node scripts/check-archive-memory-display.cjs
+      - run: node scripts/check-memory-raw-retention.cjs
+      - run: node scripts/check-memory-save.cjs
+      - run: node scripts/check-offline-speech-scenes.cjs
+      - run: npx tsc --noEmit
