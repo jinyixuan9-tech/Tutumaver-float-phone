@@ -1,4 +1,6 @@
 "use client";
+import { orderMemoryForDisplay } from "@/lib/memory-display-order";
+
 import {memoryContentLimit,splitMemoryText,joinMemorySegments,compareMemoryChronology,detectMemoryMergeGroups,planMemoryMerge} from "@/lib/memory-entry-parts";
 import {memoryRunState,pauseMemoryRun,resumeMemoryRun} from "@/lib/memory-runtime";
 import { ChatMemorySelector } from './chat-memory-selector';
@@ -754,7 +756,7 @@ export function MemoryBankPage({
                         </button>
                     </div>
                 ) : (
-                    entries.map(entry => (
+                    orderMemoryForDisplay(entries).map(({entry}) => (
                         <div
                             key={entry.id}
                             className={`g-card memory-report-card${entryMenuId === entry.id ? " is-menu-open" : ""}`}
